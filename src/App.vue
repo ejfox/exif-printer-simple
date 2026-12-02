@@ -132,7 +132,7 @@
               Commercial print safe
             </label>
             <div v-if="globalSettings.commercialPrintSafe" class="text-micro text-gray-500 ml-5 mt-1">
-              Protects against aggressive cutting at Walgreens, CVS, Walmart (0.25" safety margin)
+              Protects against aggressive cutting at Walgreens, CVS, Walmart. Set how far with Safe margin.
             </div>
           </div>
 

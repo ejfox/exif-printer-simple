@@ -126,6 +126,15 @@ def tech_line(e: dict) -> str:
     return "  ".join(bits)
 
 
+def fit_fields(draw, text: str, font, width: float, sep: str = "  ") -> str:
+    """Drop whole trailing fields until text fits. Never cut a field mid-number:
+    a clipped "ISO 1000" reads as ISO 1."""
+    parts = text.split(sep)
+    while parts and draw.textlength(sep.join(parts), font=font) > width:
+        parts.pop()
+    return sep.join(parts)
+
+
 # ---------------------------------------------------------------- card import
 
 def flatten_card(src: str, dest: str, date_prefix: bool = True,
@@ -558,10 +567,23 @@ def contact_sheets(files: list[str], out_dir: str, title: str = "CONTACT SHEET",
                 rk = f"{rank:03d}"
                 d.text((cx, ty), rk, font=f_rank, fill=ACCENT)
                 off = d.textlength(rk + "  ", font=f_rank)
+            # trim from the left to the measured width so the frame number (the end) survives
             label = os.path.splitext(name)[0]
-            d.text((cx + off, ty + 1), label[-18:], font=f_name, fill=ink)
-            d.text((cx, ty + 30), tech_line(e), font=f_tech, fill=muted)
+            room = cell_w - off
+            if d.textlength(label, font=f_name) > room:
+                while label and d.textlength("…" + label, font=f_name) > room:
+                    label = label[1:]
+                label = "…" + label
+            d.text((cx + off, ty + 1), label, font=f_name, fill=ink)
+            # the capture time sits right-aligned; it only prints if the tech line leaves room
+            tech = tech_line(e)
             t = str(e.get("DateTimeOriginal", ""))[11:16]
+            gap = d.textlength("  ", font=f_tech)
+            t_w = d.textlength(t, font=f_tech) + gap if t else 0
+            if d.textlength(tech, font=f_tech) > cell_w - t_w:
+                t, t_w = "", 0
+            tech = fit_fields(d, tech, f_tech, cell_w)
+            d.text((cx, ty + 30), tech, font=f_tech, fill=muted)
             if t:
                 d.text((cx + cell_w - d.textlength(t, font=f_tech), ty + 30), t, font=f_tech, fill=dim)
 
@@ -658,9 +680,7 @@ def _print_contact_sheets(files, out_dir, title, subtitle, page_size, min_thumb_
             while label and d.textlength(label, font=f_name) > cell_w - off:
                 label = label[1:]
             d.text((cx + off, ty + pt(1)), label, font=f_name, fill=ink)
-            tech = tech_line(e)
-            while tech and d.textlength(tech, font=f_tech) > cell_w:
-                tech = tech[:-1]
+            tech = fit_fields(d, tech_line(e), f_tech, cell_w)
             d.text((cx, ty + pt(9)), tech, font=f_tech, fill=muted)
 
         fy = H - m - int(pt(6) * 1.3)  # leave room for descenders inside the safe zone

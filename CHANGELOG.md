@@ -5,6 +5,18 @@ All notable changes to EXIF Photo Printer.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-02
+
+### Fixed
+
+- Contact sheet labels lost their first character when trimmed ("023-08-16-DSCF5826").
+  Long names now trim from the left with an ellipsis, so the frame number always shows.
+- When the exposure line doesn't fit under a thumbnail, whole fields are dropped instead
+  of cutting digits, which turned ISO 1000 into "ISO 1". In the MCP screen sheets, the
+  capture time no longer prints on top of long exposure lines.
+- The "Commercial print safe" help text quoted a 0.25" margin while the Safe margin
+  slider defaults to 0.375". It now points at the slider.
+
 ## [1.3.0] - 2026-12-02
 
 Built for a real job: a 256-print order at CVS. Retail labs trim an unpublished amount

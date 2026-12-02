@@ -349,14 +349,22 @@ export function useContactSheet() {
         if (opts.showFilenames !== false) {
           ctx.font = font(PT(7))
           ctx.fillStyle = palette.ink
-          const label = photo.name.replace(/\.[^.]+$/, '')
-          ctx.fillText(label.slice(-18), cx + off, ty + PT(1))
+          // Trim from the left to the measured width, so the frame number (the end) survives
+          let label = photo.name.replace(/\.[^.]+$/, '')
+          const room = g.cellW - off
+          if (ctx.measureText(label).width > room) {
+            while (label && ctx.measureText(`…${label}`).width > room) label = label.slice(1)
+            label = `…${label}`
+          }
+          ctx.fillText(label, cx + off, ty + PT(1))
         }
         if (opts.showExif !== false && photo.exif) {
           ctx.font = font(PT(6))
           ctx.fillStyle = palette.muted
-          let tech = formatExif(photo.exif)
-          while (tech && ctx.measureText(tech).width > g.cellW) tech = tech.slice(0, -1)
+          // drop whole trailing fields; a clipped "1000" ISO would read as 1
+          const parts = formatExif(photo.exif).split(' ')
+          while (parts.length && ctx.measureText(parts.join(' ')).width > g.cellW) parts.pop()
+          const tech = parts.join(' ')
           ctx.fillText(tech, cx, ty + PT(9))
         }
       })
