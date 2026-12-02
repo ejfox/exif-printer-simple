@@ -136,6 +136,25 @@
             </div>
           </div>
 
+          <div v-if="globalSettings.printSize !== 'contact' && !isVideoFormat(globalSettings.printSize)" class="space-y-1">
+            <label class="flex text-xs justify-between">
+              <span>Safe margin</span>
+              <span>{{ +Number(globalSettings.safeMarginIn).toFixed(3) }}"</span>
+            </label>
+            <input
+              type="range"
+              v-model.number="globalSettings.safeMarginIn"
+              @input="applyGlobalSettings"
+              min="0.125"
+              max="1"
+              step="0.125"
+              class="w-full"
+            >
+            <div class="text-micro text-gray-400">
+              No photo or text closer than this to any edge. Labs overscan and publish no spec; text cut off at 0.27" before, so default is 0.375".
+            </div>
+          </div>
+
           <!-- Advanced Margins Toggle -->
           <div>
             <button 
@@ -317,7 +336,7 @@
           </div>
 
           <div class="space-y-1">
-            <label class="block text-xs">Safe Margin (px)</label>
+            <label class="block text-xs">Image Margin (px)</label>
             <input
               type="range"
               v-model.number="globalSettings.marginSize"
@@ -374,6 +393,55 @@
               >
               Show EXIF data
             </label>
+
+            <div class="space-y-1">
+              <label class="block text-xs">Paper size</label>
+              <select
+                v-model="globalSettings.contactPaper"
+                @change="applyGlobalSettings"
+                class="w-full p-1 border bg-white text-sm"
+              >
+                <option value="screen">Screen (56-up)</option>
+                <option value="8.5x11">8.5x11" letter, 300 DPI</option>
+                <option value="11x14">11x14", 300 DPI</option>
+              </select>
+            </div>
+
+            <template v-if="globalSettings.contactPaper !== 'screen'">
+              <div class="space-y-1">
+                <label class="flex text-xs justify-between">
+                  <span>Safe margin</span>
+                  <span>{{ +Number(globalSettings.contactSafeIn).toFixed(3) }}"</span>
+                </label>
+                <input
+                  type="range"
+                  v-model.number="globalSettings.contactSafeIn"
+                  @input="applyGlobalSettings"
+                  min="0.125"
+                  max="1"
+                  step="0.125"
+                  class="w-full"
+                >
+              </div>
+              <div class="space-y-1">
+                <label class="flex text-xs justify-between">
+                  <span>Minimum thumbnail width</span>
+                  <span>{{ Number(globalSettings.contactMinThumbIn).toFixed(2) }}"</span>
+                </label>
+                <input
+                  type="range"
+                  v-model.number="globalSettings.contactMinThumbIn"
+                  @input="applyGlobalSettings"
+                  min="1"
+                  max="4"
+                  step="0.25"
+                  class="w-full"
+                >
+                <div v-if="contactPaperGrid()" class="text-micro text-gray-400">
+                  {{ contactPaperGrid().cols }}×{{ contactPaperGrid().rows }} per page, thumbnails {{ (contactPaperGrid().cellW / 300).toFixed(2) }}" wide. More photos add pages.
+                </div>
+              </div>
+            </template>
           </div>
 
           <button 
@@ -470,7 +538,13 @@
               <div>
                 <div class="text-sm text-luxury">Contact Sheet</div>
                 <div class="text-micro text-gray-500 mt-1">
-                  {{ photos.length }} images • {{ calculateGrid(photos.length).cols }}×{{ calculateGrid(photos.length).rows }} grid
+                  <template v-if="contactPaperGrid()">
+                    {{ photos.length }} images • {{ contactPaperGrid().cols }}×{{ contactPaperGrid().rows }} per page •
+                    {{ Math.max(1, Math.ceil(photos.length / contactPaperGrid().perPage)) }} page(s) • showing page 1
+                  </template>
+                  <template v-else>
+                    {{ photos.length }} images • {{ calculateGrid(photos.length).cols }}×{{ calculateGrid(photos.length).rows }} grid
+                  </template>
                 </div>
               </div>
               <button 
@@ -484,8 +558,8 @@
             <div class="p-3">
               <canvas 
                 :ref="el => { if (el) canvasRefs[0] = el }"
-                :width="getSizeConfig('contact').width" 
-                :height="getSizeConfig('contact').height"
+                :width="contactCanvasSize().width"
+                :height="contactCanvasSize().height"
                 class="w-full border"
               ></canvas>
               
@@ -495,7 +569,7 @@
                   class="w-full p-1 border bg-black text-white text-sm"
                 >
                   <IconSave class="inline-block w-3 h-3 mr-1 align-[-2px]" />
-                  Save
+                  {{ contactPaperGrid() ? 'Save all pages' : 'Save' }}
                 </button>
               </div>
             </div>
@@ -575,8 +649,8 @@
                       $nextTick(() => generatePrint(index))
                     }
                   }"
-                  :width="getSizeConfig(globalSettings.printSize).width"
-                  :height="getSizeConfig(globalSettings.printSize).height"
+                  :width="getSheetSize(globalSettings.printSize, !!photo.isPortrait).width"
+                  :height="getSheetSize(globalSettings.printSize, !!photo.isPortrait).height"
                   class="border"
                   style="background: white; max-width: 100%; height: auto;"
                 ></canvas>
@@ -604,8 +678,8 @@
 
 <script>
 import { usePhotoProcessing } from './composables/usePhotoProcessing'
-import { usePrintSizes } from './composables/usePrintSizes'
-import { useContactSheet } from './composables/useContactSheet'
+import { usePrintSizes, exifFontSize, PAPER_SIZES } from './composables/usePrintSizes'
+import { useContactSheet, calculatePaperGrid } from './composables/useContactSheet'
 import { useTasteRanking } from './composables/useTasteRanking'
 import { useDedupe } from './composables/useDedupe'
 import IconCamera from './components/icons/IconCamera.vue'
@@ -652,6 +726,11 @@ export default {
         commercialPrintSafe: true,  // Default to safe mode for commercial printing
         marginSize: 180,  // Custom margin size in pixels (default to commercial safe)
         textSize: 1.0,  // Text size multiplier (0.5 to 2.0)
+        // Print safety (retail labs overscan and publish no spec; text needs >= 0.25" in)
+        safeMarginIn: 0.375,  // Single prints: nothing closer than this to any edge (inches)
+        contactPaper: 'screen',  // 'screen' | '8.5x11' | '11x14'
+        contactSafeIn: 0.5,  // Paper contact sheets: safe margin (inches)
+        contactMinThumbIn: 1.75,  // Paper contact sheets: minimum thumbnail width (inches)
         // Advanced margin controls
         textBleedMargin: null,  // Custom text safety margin (null = auto based on commercialPrintSafe)
         imageBleedMargin: null,  // Custom image margin (null = auto based on commercialPrintSafe)
@@ -712,8 +791,8 @@ export default {
 
   setup() {
     const { createPhotoFromExif, processPhoto, processPhotoFromPath, isImageFile } = usePhotoProcessing()
-    const { getSizeConfig, isVideoFormat } = usePrintSizes()
-    const { generateContactSheet, generateContactSheets, calculateGrid, paginate } = useContactSheet()
+    const { getSizeConfig, getSheetSize, isVideoFormat } = usePrintSizes()
+    const { generateContactSheet, generateContactSheets, generatePaperContactSheets, calculateGrid, paginate } = useContactSheet()
     const { rank: rankByTaste, loadAndMeasure } = useTasteRanking()
     const { hashUrl, collapseDuplicates } = useDedupe()
 
@@ -723,9 +802,13 @@ export default {
       processPhotoFromPath,
       isImageFile,
       getSizeConfig,
+      getSheetSize,
       isVideoFormat,
       generateContactSheet,
       generateContactSheets,
+      generatePaperContactSheets,
+      PAPER_SIZES,
+      calculatePaperGrid,
       calculateGrid,
       paginate,
       rankByTaste,
@@ -787,16 +870,25 @@ export default {
     },
 
     computeLayout(sizeConfig) {
-      const fontSize = Math.floor((sizeConfig.width / 100) * this.globalSettings.textSize)
+      const fontSize = exifFontSize(Math.max(sizeConfig.width, sizeConfig.height), this.globalSettings.textSize)
       const textInset = Math.max(Math.ceil(fontSize * 0.6), 8)
       const margins = this.calculateMargins(sizeConfig)
-      const textBandBaseline = Math.max(fontSize, margins.textBleed)
-      const minTextBand = textBandBaseline + textInset
+      // Nothing (photo or text) may sit closer than the safe margin to any edge. An
+      // explicit advanced text margin can only widen it.
+      const safePx = Math.round(this.globalSettings.safeMarginIn * 300)
+      const safe = this.globalSettings.textBleedMargin !== null
+        ? Math.max(safePx, margins.textBleed)
+        : safePx
+      // Text hangs inside the safe area: ascent below the top edge, descent above the bottom.
+      const descent = Math.ceil(fontSize * 0.25)
+      const textBandBaseline = safe + fontSize
+      const textBandBottom = safe + descent
+      const minTextBand = textBandBaseline + descent + textInset
 
       const imageMargins = {
         top: Math.max(margins.top, minTextBand),
         bottom: Math.max(margins.bottom, minTextBand),
-        left: Math.max(margins.left, textInset),
+        left: Math.max(margins.left, safe),
         right: Math.max(margins.right, minTextBand)
       }
 
@@ -810,8 +902,8 @@ export default {
       const textLeftX = imageArea.x + textInset
       const textRightX = imageArea.x + imageArea.width - textInset
       const textTopY = textBandBaseline
-      const textBottomY = sizeConfig.height - textBandBaseline
-      const dateX = sizeConfig.width - textBandBaseline
+      const textBottomY = sizeConfig.height - textBandBottom
+      const dateX = sizeConfig.width - textBandBottom
       const dateY = imageArea.y + imageArea.height / 2
 
       return {
@@ -1021,13 +1113,7 @@ export default {
       
       // Handle contact sheet differently
       if (this.globalSettings.printSize === 'contact') {
-        await this.generateContactSheet(canvas, this.photos, {
-          showFilenames: this.globalSettings.showFilenames,
-          showExif: this.globalSettings.showExif,
-          margin: this.globalSettings.marginSize || (this.globalSettings.commercialPrintSafe ? 180 : 60),
-          spacing: 12,
-          fontSize: 10
-        })
+        await this.renderContactPreview(canvas)
         return
       }
 
@@ -1056,17 +1142,19 @@ export default {
       }
       
       img.onload = () => {
+        // Decoded <img> dimensions already honor EXIF orientation. Portrait photos get
+        // a portrait sheet instead of being shrunk into a landscape one.
+        const isPortrait = img.height > img.width
+        const sizeConfig = this.getSheetSize(this.globalSettings.printSize, isPortrait)
+        if (photo.isPortrait !== isPortrait) photo.isPortrait = isPortrait
+        if (ctx.canvas.width !== sizeConfig.width) ctx.canvas.width = sizeConfig.width
+        if (ctx.canvas.height !== sizeConfig.height) ctx.canvas.height = sizeConfig.height
         ctx.fillStyle = 'white'
         ctx.fillRect(0, 0, sizeConfig.width, sizeConfig.height)
         
-        const isPortrait = img.height > img.width
-        let imgWidth = img.width
-        let imgHeight = img.height
+        const imgWidth = img.width
+        const imgHeight = img.height
         
-        if (isPortrait) {
-          imgWidth = img.height
-          imgHeight = img.width
-        }
         
         const layout = this.computeLayout(sizeConfig)
         const { fontSize, imageArea } = layout
@@ -1103,13 +1191,7 @@ export default {
         ctx.rect(imageArea.x, imageArea.y, imageArea.width, imageArea.height)
         ctx.clip()
 
-        if (isPortrait) {
-          ctx.translate(drawX + drawWidth/2, drawY + drawHeight/2)
-          ctx.rotate(Math.PI/2)
-          ctx.drawImage(img, -drawHeight/2, -drawWidth/2, drawHeight, drawWidth)
-        } else {
-          ctx.drawImage(img, drawX, drawY, drawWidth, drawHeight)
-        }
+        ctx.drawImage(img, drawX, drawY, drawWidth, drawHeight)
         
         ctx.restore()
         
@@ -1190,7 +1272,8 @@ export default {
         
         // Filename with better truncation
         ctx.textAlign = 'right'
-        const maxLength = Math.floor(sizeConfig.width / (fontSize * 0.6))
+        // Keep the name inside the safe text column (monospace ~0.6em/char, half the row).
+        const maxLength = Math.max(8, Math.floor((textRightX - textLeftX) * 0.5 / (fontSize * 0.6)))
         const name = photo.name.length > maxLength ? photo.name.substring(0, maxLength - 3) + '…' : photo.name
         ctx.shadowColor = 'rgba(255, 255, 255, 0.8)'
         ctx.shadowBlur = 1
@@ -1248,13 +1331,22 @@ export default {
           
           // Prepare all files for batch download
           const files = []
-          for (let index = 0; index < this.photos.length; index++) {
-            const photo = this.photos[index]
-            const canvas = this.canvasRefs[index]
-            if (canvas) {
-              const dataURL = canvas.toDataURL('image/png')
-              const filename = `${photo.name.split('.')[0]}_print.png`
-              files.push({ filename, dataURL })
+          if (this.globalSettings.printSize === 'contact') {
+            // Contact mode: every page, not just the one on screen.
+            const date = new Date().toISOString().split('T')[0]
+            const pages = await this.renderAllContactPages()
+            pages.forEach((dataURL, i) => {
+              files.push({ filename: `contact_sheet_${date}_${String(i + 1).padStart(2, '0')}.png`, dataURL })
+            })
+          } else {
+            for (let index = 0; index < this.photos.length; index++) {
+              const photo = this.photos[index]
+              const canvas = this.canvasRefs[index]
+              if (canvas) {
+                const dataURL = canvas.toDataURL('image/png')
+                const filename = `${photo.name.split('.')[0]}_print.png`
+                files.push({ filename, dataURL })
+              }
             }
           }
           
@@ -1453,17 +1545,19 @@ export default {
       const sizeConfig = this.getSizeConfig(this.globalSettings.printSize)
       
       img.onload = () => {
+        // Decoded <img> dimensions already honor EXIF orientation. Portrait photos get
+        // a portrait sheet instead of being shrunk into a landscape one.
+        const isPortrait = img.height > img.width
+        const sizeConfig = this.getSheetSize(this.globalSettings.printSize, isPortrait)
+        if (photo.isPortrait !== isPortrait) photo.isPortrait = isPortrait
+        if (ctx.canvas.width !== sizeConfig.width) ctx.canvas.width = sizeConfig.width
+        if (ctx.canvas.height !== sizeConfig.height) ctx.canvas.height = sizeConfig.height
         ctx.fillStyle = 'white'
         ctx.fillRect(0, 0, sizeConfig.width, sizeConfig.height)
         
-        const isPortrait = img.height > img.width
-        let imgWidth = img.width
-        let imgHeight = img.height
+        const imgWidth = img.width
+        const imgHeight = img.height
         
-        if (isPortrait) {
-          imgWidth = img.height
-          imgHeight = img.width
-        }
         
         const layout = this.computeLayout(sizeConfig)
         const { fontSize, imageArea } = layout
@@ -1500,13 +1594,7 @@ export default {
         ctx.rect(imageArea.x, imageArea.y, imageArea.width, imageArea.height)
         ctx.clip()
 
-        if (isPortrait) {
-          ctx.translate(drawX + drawWidth/2, drawY + drawHeight/2)
-          ctx.rotate(Math.PI/2)
-          ctx.drawImage(img, -drawHeight/2, -drawWidth/2, drawHeight, drawWidth)
-        } else {
-          ctx.drawImage(img, drawX, drawY, drawWidth, drawHeight)
-        }
+        ctx.drawImage(img, drawX, drawY, drawWidth, drawHeight)
         
         ctx.restore()
         
@@ -1587,7 +1675,8 @@ export default {
         
         // Filename with better truncation
         ctx.textAlign = 'right'
-        const maxLength = Math.floor(sizeConfig.width / (fontSize * 0.6))
+        // Keep the name inside the safe text column (monospace ~0.6em/char, half the row).
+        const maxLength = Math.max(8, Math.floor((textRightX - textLeftX) * 0.5 / (fontSize * 0.6)))
         const name = photo.name.length > maxLength ? photo.name.substring(0, maxLength - 3) + '…' : photo.name
         ctx.shadowColor = 'rgba(255, 255, 255, 0.8)'
         ctx.shadowBlur = 1
@@ -1794,6 +1883,42 @@ export default {
       const canvas = this.canvasRefs[0]
       if (!canvas || this.photos.length === 0) return
 
+      await this.renderContactPreview(canvas)
+    },
+
+    /** Paper page for the chosen contact-sheet paper, or null in screen mode. */
+    contactPaperSize() {
+      return PAPER_SIZES[this.globalSettings.contactPaper] || null
+    },
+
+    contactCanvasSize() {
+      return this.contactPaperSize() || this.getSizeConfig('contact')
+    },
+
+    contactPaperGrid() {
+      const paper = this.contactPaperSize()
+      if (!paper) return null
+      const s = this.globalSettings
+      return calculatePaperGrid(paper.width, paper.height, Number(s.contactSafeIn), Number(s.contactMinThumbIn))
+    },
+
+    paperOptions(extra = {}) {
+      return {
+        safeIn: Number(this.globalSettings.contactSafeIn),
+        minThumbIn: Number(this.globalSettings.contactMinThumbIn),
+        showFilenames: this.globalSettings.showFilenames,
+        showExif: this.globalSettings.showExif,
+        ...extra
+      }
+    },
+
+    /** Draw the contact sheet preview: page 1 in paper mode, the 56-up screen sheet otherwise. */
+    async renderContactPreview(canvas) {
+      const paper = this.contactPaperSize()
+      if (paper) {
+        await this.generatePaperContactSheets(canvas, this.photos, paper, this.paperOptions({ firstPageOnly: true }))
+        return
+      }
       await this.generateContactSheet(canvas, this.photos, {
         showFilenames: this.globalSettings.showFilenames,
         showExif: this.globalSettings.showExif,
@@ -1803,15 +1928,38 @@ export default {
       })
     },
 
-    saveContactSheet() {
-      const canvas = this.canvasRefs[0]
-      if (!canvas) return
+    /** Every contact-sheet page as PNG data URLs (an offscreen canvas, so the preview is untouched). */
+    async renderAllContactPages() {
+      const canvas = document.createElement('canvas')
+      const paper = this.contactPaperSize()
+      if (paper) {
+        return this.generatePaperContactSheets(canvas, this.photos, paper, this.paperOptions())
+      }
+      const size = this.getSizeConfig('contact')
+      canvas.width = size.width
+      canvas.height = size.height
+      const pages = []
+      await this.generateContactSheets(canvas, this.photos, {
+        showFilenames: this.globalSettings.showFilenames,
+        showExif: this.globalSettings.showExif,
+        margin: this.globalSettings.marginSize || (this.globalSettings.commercialPrintSafe ? 180 : 60),
+        spacing: 12,
+        fontSize: 10
+      }, () => { pages.push(canvas.toDataURL('image/png')) })
+      return pages
+    },
 
-      const link = document.createElement('a')
+    async saveContactSheet() {
+      const pages = await this.renderAllContactPages()
       const date = new Date().toISOString().split('T')[0]
-      link.download = `contact_sheet_${date}.png`
-      link.href = canvas.toDataURL('image/png')
-      link.click()
+      pages.forEach((href, i) => {
+        setTimeout(() => {
+          const link = document.createElement('a')
+          link.download = `contact_sheet_${date}_${String(i + 1).padStart(2, '0')}.png`
+          link.href = href
+          link.click()
+        }, i * 150)
+      })
     }
   }
 }

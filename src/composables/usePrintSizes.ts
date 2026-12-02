@@ -5,6 +5,16 @@ export interface PrintSize {
 
 export type PrintSizeKey = '4x6' | '5x7' | '8x10' | '8x12' | '11x14' | 'square' | 'contact' | 'video-4k' | 'video-1080p'
 
+/** Real paper for print-mode contact sheets: portrait, 300 DPI. */
+export type PaperKey = '8.5x11' | '11x14'
+
+export const PRINT_DPI = 300
+
+export const PAPER_SIZES: Record<PaperKey, PrintSize> = {
+  '8.5x11': { width: 2550, height: 3300 },
+  '11x14': { width: 3300, height: 4200 }
+}
+
 export function usePrintSizes() {
   const sizes: Record<PrintSizeKey, PrintSize> = {
     '4x6': { width: 1800, height: 1200 },
@@ -22,7 +32,13 @@ export function usePrintSizes() {
     return sizes[printSize] || sizes['4x6']
   }
 
-  const getAspectRatio = (printSize: PrintSizeKey): number => {
+  /** Sheet for one photo: portrait photos get a portrait sheet (W/H swapped). */
+  const getSheetSize = (printSize: PrintSizeKey, portrait: boolean): PrintSize => {
+    const { width, height } = getSizeConfig(printSize)
+    return portrait && width > height ? { width: height, height: width } : { width, height }
+  }
+
+  const getAspectRatio =(printSize: PrintSizeKey): number => {
     const config = getSizeConfig(printSize)
     return config.width / config.height
   }
@@ -44,9 +60,20 @@ export function usePrintSizes() {
 
   return {
     getSizeConfig,
+    getSheetSize,
     getAspectRatio,
     isSquare,
     isVideoFormat,
     getAllSizes
   }
+}
+
+/**
+ * EXIF type size in px at 300 DPI. Mirrors ejprint.py (base = max(25, longEdge/68),
+ * tech text at 0.82 of it) and never drops below 19px = 4.56pt, the smallest type
+ * that still reads on a retail print.
+ */
+export function exifFontSize(longEdge: number, textSize = 1): number {
+  const base = Math.max(25, longEdge / 68)
+  return Math.max(19, Math.floor(base * 0.82 * textSize))
 }

@@ -36,6 +36,51 @@ const THEMES = {
   dark: { bg: '#0a0a0a', ink: '#e8e8e8', label: '#e8e8e8', muted: '#737373', rule: '#2a2a2a', accent: '#e60067' }
 } as const
 
+/** Points to px at 300 DPI. */
+const PT = (p: number) => Math.floor((p * 300) / 72)
+
+export interface PaperGrid {
+  cols: number
+  rows: number
+  perPage: number
+  cellW: number
+  imgH: number
+  cellH: number
+  gutter: number
+  margin: number
+  header: number
+  footer: number
+}
+
+/**
+ * Print-mode grid, same math as _print_contact_sheets in mcp/ejprint.py: as many 3:2
+ * cells of at least minThumbIn wide as fit inside the safe area; rows likewise. More
+ * photos mean more pages, never smaller thumbnails.
+ */
+export function calculatePaperGrid(
+  pageW: number,
+  pageH: number,
+  safeIn: number,
+  minThumbIn: number,
+  dpi = 300
+): PaperGrid {
+  const margin = Math.floor(safeIn * dpi)
+  const gutter = Math.floor(0.12 * dpi)
+  const header = PT(16) + PT(8) + Math.floor(0.25 * dpi)
+  const footer = PT(6) + Math.floor(0.2 * dpi)
+  const capH = PT(8) + PT(6) + Math.floor(0.12 * dpi)
+  const minW = Math.floor(minThumbIn * dpi)
+  const cols = Math.max(1, Math.floor((pageW - 2 * margin + gutter) / (minW + gutter)))
+  const cellW = Math.floor((pageW - 2 * margin - (cols - 1) * gutter) / cols)
+  const imgH = Math.floor(cellW / 1.5)
+  const cellH = imgH + capH
+  const rows = Math.max(
+    1,
+    Math.floor((pageH - 2 * margin - header - footer + gutter) / (cellH + gutter))
+  )
+  return { cols, rows, perPage: cols * rows, cellW, imgH, cellH, gutter, margin, header, footer }
+}
+
 export function useContactSheet() {
   const calculateGrid = (totalPhotos: number) => {
     // Optimal grid layouts for different photo counts
@@ -221,8 +266,121 @@ export function useContactSheet() {
     return out
   }
 
+  const loadImage = (url: string) =>
+    new Promise<HTMLImageElement | null>(resolve => {
+      const img = new Image()
+      img.onload = () => resolve(img)
+      img.onerror = () => resolve(null)
+      img.src = url
+    })
+
+  /**
+   * Render all photos onto real paper pages (portrait, 300 DPI). Everything stays
+   * inside safeIn of every edge; type is sized in points. Returns one canvas-sized
+   * render per page via onSheet (canvas is reused, so read it inside the callback).
+   */
+  const generatePaperContactSheets = async (
+    canvas: HTMLCanvasElement,
+    photos: Photo[],
+    paper: { width: number; height: number },
+    opts: { safeIn: number; minThumbIn: number; title?: string; showRank?: boolean; showFilenames?: boolean; showExif?: boolean; firstPageOnly?: boolean },
+    onSheet?: (dataUrl: string, page: number, total: number) => void | Promise<void>
+  ): Promise<string[]> => {
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return []
+    canvas.width = paper.width
+    canvas.height = paper.height
+    const g = calculatePaperGrid(paper.width, paper.height, opts.safeIn, opts.minThumbIn)
+    const { margin: m } = g
+    const palette = THEMES.light
+    const font = (size: number, bold = false) =>
+      `${bold ? 'bold ' : ''}${size}px Helvetica, Arial, sans-serif`
+    const pages = paginate(photos, g.perPage)
+    const out: string[] = []
+
+    const last = opts.firstPageOnly ? 1 : pages.length
+    for (let pi = 0; pi < last; pi++) {
+      const page = pages[pi]
+      ctx.fillStyle = palette.bg
+      ctx.fillRect(0, 0, paper.width, paper.height)
+      ctx.textBaseline = 'top'
+
+      ctx.textAlign = 'left'
+      ctx.fillStyle = palette.ink
+      ctx.font = font(PT(16), true)
+      ctx.fillText((opts.title ?? 'CONTACT SHEET').toUpperCase(), m, m)
+      const sy = m + PT(16) + Math.floor(0.06 * 300)
+      ctx.font = font(PT(8))
+      ctx.fillStyle = palette.muted
+      ctx.textAlign = 'right'
+      ctx.fillText(`SHEET ${String(pi + 1).padStart(2, '0')} / ${String(pages.length).padStart(2, '0')}`, paper.width - m, sy)
+      ctx.strokeStyle = palette.rule
+      ctx.lineWidth = 3
+      const ry = m + g.header - Math.floor(0.1 * 300)
+      ctx.beginPath(); ctx.moveTo(m, ry); ctx.lineTo(paper.width - m, ry); ctx.stroke()
+
+      const gridH = g.rows * g.cellH + (g.rows - 1) * g.gutter
+      const top = m + g.header + Math.floor((paper.height - 2 * m - g.header - g.footer - gridH) / 2)
+      const imgs = await Promise.all(page.map(p => loadImage(p.imageUrl)))
+
+      page.forEach((photo, i) => {
+        const cx = m + (i % g.cols) * (g.cellW + g.gutter)
+        const cy = top + Math.floor(i / g.cols) * (g.cellH + g.gutter)
+        const img = imgs[i]
+        if (img) {
+          // cover-fit into the 3:2 cell
+          const cell = g.cellW / g.imgH
+          const ar = img.width / img.height
+          let sw = img.width, sh = img.height, sx = 0, sy2 = 0
+          if (ar > cell) { sw = img.height * cell; sx = (img.width - sw) / 2 }
+          else { sh = img.width / cell; sy2 = (img.height - sh) / 2 }
+          ctx.drawImage(img, sx, sy2, sw, sh, cx, cy, g.cellW, g.imgH)
+        }
+        const ty = cy + g.imgH + Math.floor(0.05 * 300)
+        ctx.textAlign = 'left'
+        let off = 0
+        if (opts.showRank !== false) {
+          const rk = String((pi * g.perPage + i + 1)).padStart(3, '0')
+          ctx.font = font(PT(8), true)
+          ctx.fillStyle = palette.accent
+          ctx.fillText(rk, cx, ty)
+          off = ctx.measureText(`${rk}  `).width
+        }
+        if (opts.showFilenames !== false) {
+          ctx.font = font(PT(7))
+          ctx.fillStyle = palette.ink
+          const label = photo.name.replace(/\.[^.]+$/, '')
+          ctx.fillText(label.slice(-18), cx + off, ty + PT(1))
+        }
+        if (opts.showExif !== false && photo.exif) {
+          ctx.font = font(PT(6))
+          ctx.fillStyle = palette.muted
+          let tech = formatExif(photo.exif)
+          while (tech && ctx.measureText(tech).width > g.cellW) tech = tech.slice(0, -1)
+          ctx.fillText(tech, cx, ty + PT(9))
+        }
+      })
+
+      const fy = paper.height - m - PT(6)
+      ctx.strokeStyle = palette.rule
+      ctx.lineWidth = 2
+      const ly = fy - Math.floor(0.08 * 300)
+      ctx.beginPath(); ctx.moveTo(m, ly); ctx.lineTo(paper.width - m, ly); ctx.stroke()
+      ctx.font = font(PT(6))
+      ctx.fillStyle = palette.muted
+      ctx.textAlign = 'right'
+      ctx.fillText(`${photos.length} frames  ·  exif-photo-printer`, paper.width - m, fy)
+
+      const dataUrl = canvas.toDataURL('image/png')
+      out.push(dataUrl)
+      if (onSheet) await onSheet(dataUrl, pi + 1, pages.length)
+    }
+    return out
+  }
+
   return {
     calculateGrid,
+    generatePaperContactSheets,
     generateContactSheet,
     generateContactSheets,
     paginate,
