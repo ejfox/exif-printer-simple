@@ -14,7 +14,10 @@ A minimal desktop application for creating printable photos with EXIF camera dat
   placement, then sorts your best work to the front
 - **Collapse Bursts** - Keeps the best frame of each run of near-identical shots
 - **Paginated contact sheets** - Every photo across as many sheets as it takes, with
-  continuous rank numbering
+  continuous rank numbering. Print-ready on 8.5x11 or 11x14 paper with a minimum
+  thumbnail size
+- **Lab-safe margins** - Text stays at least 0.375" (adjustable) from the edge, so
+  drugstore labs like CVS can trim without cutting off the EXIF line
 - **MCP server** - The whole pipeline, card to print, driveable by an agent
 
 ## Choosing photos

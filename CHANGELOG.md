@@ -5,6 +5,36 @@ All notable changes to EXIF Photo Printer.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-02
+
+Built for a real job: a 256-print order at CVS. Retail labs trim an unpublished amount
+off every edge, and earlier prints lost their bottom line of EXIF to it. This release
+keeps text clear of the trim and gives contact sheets real paper sizes.
+
+### Added
+
+- **Safe margin.** A slider (default 0.375") sets the minimum distance from any text to
+  the paper edge. Lab guidance is 0.25"; the extra eighth covers machines that crop more.
+- **Print-ready contact sheets.** Choose 8.5x11 or 11x14 paper at 300 DPI, or keep the
+  original 56-up screen sheet. Set a minimum thumbnail width and the grid follows from
+  it; extra photos go onto more pages rather than shrinking. Letter fits 4×5 at about
+  1.8", 11x14 fits 5×7 at about 1.9". Sheets keep a 0.5" safe margin so they also survive
+  a crop to 8x10.
+- **Export every page.** Contact sheet export writes all pages, not just the first.
+- The new settings are saved between launches along with the existing ones.
+- MCP: `make_contact_sheets` takes `page_size`, `min_thumb_in` and `safe_in` and also
+  writes a single PDF. `make_print` and `make_prints` take `safe_in`.
+
+### Changed
+
+- Portrait photos get a portrait sheet instead of sitting small in a landscape one.
+- EXIF type scales with the sheet and never drops below 4.5 pt, the smallest that still
+  reads on a retail print.
+
+### Fixed
+
+- The MCP renderer honours EXIF orientation, so rotated camera files print upright.
+
 ## [1.2.0] - 2026-09-11
 
 The app stops being only a renderer and starts having an opinion about which photos are

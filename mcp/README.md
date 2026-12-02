@@ -42,8 +42,8 @@ Or add to `~/.claude.json` under `mcpServers`:
 | `select_best` | Rank, collapse near-duplicates, return the best N |
 | `tag_photos` | Add or remove a Finder tag, additively |
 | `find_tagged` | List files carrying a tag, reading files rather than Spotlight |
-| `make_contact_sheets` | Paginated proof sheets plus one PDF |
-| `make_print` | One photo as a printable sheet with EXIF in the border |
+| `make_contact_sheets` | Paginated proof sheets plus one PDF; `page_size=8.5x11` or `11x14` for print-ready pages, `min_thumb_in`, `safe_in` |
+| `make_print` | One photo as a printable sheet with EXIF in the border; `safe_in` (default 0.375") keeps text clear of lab trim |
 | `make_prints` | The same across a folder |
 
 ## A card, end to end
