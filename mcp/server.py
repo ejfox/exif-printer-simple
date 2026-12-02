@@ -118,10 +118,17 @@ def make_contact_sheets(out_dir: str, folder: str | None = None,
                         paths: list[str] | None = None, title: str = "CONTACT SHEET",
                         subtitle: str | None = None, cols: int = 4, rows: int = 5,
                         width: int = 2400, theme: str = "dark",
-                        show_rank: bool = True, recursive: bool = False) -> dict:
+                        show_rank: bool = True, recursive: bool = False,
+                        page_size: str | None = None, min_thumb_in: float = 1.75,
+                        safe_in: float = 0.5) -> dict:
+    """page_size ("8.5x11", "11x14", any WxH in inches) renders print-ready pages at
+    300 DPI with nothing inside safe_in of the edge; grid is derived from min_thumb_in
+    and overflow goes to more pages. Without page_size: screen sheets (cols/rows/width)."""
     files = ep.resolve(paths, folder, recursive)
     return ep.contact_sheets(files, out_dir, title=title, subtitle=subtitle, cols=cols,
-                             rows=rows, width=width, theme=theme, show_rank=show_rank)
+                             rows=rows, width=width, theme=theme, show_rank=show_rank,
+                             page_size=page_size, min_thumb_in=min_thumb_in,
+                             safe_in=safe_in)
 
 
 @server.tool(description=(
@@ -129,16 +136,17 @@ def make_contact_sheets(out_dir: str, folder: str | None = None,
     "app's 300 DPI dimensions. fit is contain (whole frame, default) or cover (fill)."))
 def make_print(path: str, out_path: str, print_size: str = "4x6",
                fit: str = "contain", caption: str | None = None,
-               show_exif: bool = True) -> dict:
+               show_exif: bool = True, safe_in: float = 0.375) -> dict:
     return ep.exif_print(os.path.expanduser(path), os.path.expanduser(out_path),
                          print_size=print_size, fit=fit, caption=caption,
-                         show_exif=show_exif)
+                         show_exif=show_exif, safe_in=safe_in)
 
 
 @server.tool(description="Render a whole folder or list of photos as individual prints.")
 def make_prints(out_dir: str, folder: str | None = None, paths: list[str] | None = None,
                 print_size: str = "4x6", fit: str = "contain",
-                show_exif: bool = True, recursive: bool = False) -> dict:
+                show_exif: bool = True, recursive: bool = False,
+                safe_in: float = 0.375) -> dict:
     files = ep.resolve(paths, folder, recursive)
     out_dir = os.path.expanduser(out_dir)
     os.makedirs(out_dir, exist_ok=True)
@@ -147,7 +155,8 @@ def make_prints(out_dir: str, folder: str | None = None, paths: list[str] | None
         base = os.path.splitext(os.path.basename(p))[0]
         out = os.path.join(out_dir, f"{base}_{print_size}.jpg")
         try:
-            ep.exif_print(p, out, print_size=print_size, fit=fit, show_exif=show_exif)
+            ep.exif_print(p, out, print_size=print_size, fit=fit, show_exif=show_exif,
+                          safe_in=safe_in)
             written.append(out)
         except Exception as e:
             written.append(f"FAILED {p}: {e}")

@@ -22,7 +22,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 EXIFTOOL = "/opt/homebrew/bin/exiftool"
 if not os.path.exists(EXIFTOOL):
@@ -417,7 +417,7 @@ def find_tagged(folder: str, tag: str) -> list[str]:
 def _fit(path: str, w: int, h: int, cover: bool = False) -> Image.Image:
     im = Image.open(path)
     im.draft("RGB", (w * 2, h * 2))
-    im = im.convert("RGB")
+    im = ImageOps.exif_transpose(im).convert("RGB")
     sw, sh = im.size
     scale = (max if cover else min)(w / sw, h / sh)
     im = im.resize((max(1, int(sw * scale)), max(1, int(sh * scale))), Image.LANCZOS)
@@ -429,26 +429,33 @@ def _fit(path: str, w: int, h: int, cover: bool = False) -> Image.Image:
 
 def exif_print(path: str, out_path: str, print_size: str = "4x6",
                fit: str = "contain", caption: str | None = None,
-               show_exif: bool = True) -> dict:
+               show_exif: bool = True, safe_in: float = 0.375) -> dict:
     """One photo on one sheet with its camera data in the border. The app's core output,
-    at the same 300 DPI dimensions, without the GUI."""
+    at the same 300 DPI dimensions, without the GUI.
+
+    safe_in keeps every pixel of text and photo at least that many inches from each
+    edge. Retail minilabs (CVS etc.) overscan and publish no crop spec; lab practice is
+    text >= 0.25" in, and 0.27" got cut off before, so the default is 0.375"."""
     if print_size not in PRINT_SIZES:
         raise ValueError(f"unknown print size {print_size}; choose from {sorted(PRINT_SIZES)}")
     W, H = PRINT_SIZES[print_size]
+    with Image.open(path) as probe:
+        pw, ph = ImageOps.exif_transpose(probe).size
+    if ph > pw and W > H:
+        W, H = H, W  # portrait photo gets a portrait sheet instead of a postage stamp
     e = (read_exif([path]) or [{}])[0]
 
-    margin = int(W * 0.055)
-    cap_h = int(H * 0.13) if (show_exif or caption) else margin
+    margin = max(int(min(W, H) * 0.055), int(safe_in * 300))
+    base = max(25, int(max(W, H) / 68))
+    text_h = int(base * 2.6)
+    cap_h = (int(base * 0.9) + text_h + margin) if (show_exif or caption) else margin
     box_w, box_h = W - 2 * margin, H - margin - cap_h
 
     sheet = Image.new("RGB", (W, H), PAPER)
     im = _fit(path, box_w, box_h, cover=(fit == "cover"))
-    if fit == "cover":
-        im = _fit(path, box_w, box_h, cover=True)
     sheet.paste(im, (margin + (box_w - im.width) // 2, margin + (box_h - im.height) // 2))
 
     d = ImageDraw.Draw(sheet)
-    base = max(18, int(W / 78))
     y = margin + box_h + int(base * 0.9)
 
     title = caption or os.path.splitext(os.path.basename(path))[0]
@@ -477,15 +484,25 @@ def exif_print(path: str, out_path: str, print_size: str = "4x6",
 def contact_sheets(files: list[str], out_dir: str, title: str = "CONTACT SHEET",
                    cols: int = 4, rows: int = 5, width: int = 2400,
                    theme: str = "dark", show_rank: bool = True,
-                   make_pdf: bool = True, subtitle: str | None = None) -> dict:
+                   make_pdf: bool = True, subtitle: str | None = None,
+                   page_size: str | None = None, min_thumb_in: float = 1.75,
+                   safe_in: float = 0.5) -> dict:
     """Paginated proof sheets with EXIF under every frame, plus a single PDF.
 
     Unlike the in-app sheet this pages past 56 photos, prints the rank, and renders
-    without a browser canvas."""
+    without a browser canvas.
+
+    page_size (e.g. "8.5x11", "11x14", inches, portrait, 300 DPI) switches to print
+    mode: a fixed page, everything inside safe_in of every edge, type sized for paper,
+    and cols/rows derived from min_thumb_in so thumbnails never shrink below it; more
+    photos means more pages, never smaller frames. cols/rows/width are ignored."""
     out_dir = os.path.expanduser(out_dir)
     os.makedirs(out_dir, exist_ok=True)
     if not files:
         return {"sheets": [], "note": "no files"}
+    if page_size:
+        return _print_contact_sheets(files, out_dir, title, subtitle, page_size,
+                                     min_thumb_in, safe_in, theme, show_rank, make_pdf)
 
     dark = theme != "light"
     bg = DARK_BG if dark else PAPER
@@ -565,6 +582,104 @@ def contact_sheets(files: list[str], out_dir: str, title: str = "CONTACT SHEET",
         rest = [Image.open(f).convert("RGB") for f in written[1:]]
         pdf = os.path.join(out_dir, "contact-sheets.pdf")
         first.save(pdf, save_all=True, append_images=rest, resolution=200.0)
+        result["pdf"] = pdf
+    return result
+
+
+def _print_contact_sheets(files, out_dir, title, subtitle, page_size, min_thumb_in,
+                          safe_in, theme, show_rank, make_pdf):
+    """Fixed-size, print-safe contact sheets. Layout is derived, not given: as many
+    3:2 cells of at least min_thumb_in wide as fit inside the safe area."""
+    dpi = 300
+    pw_in, ph_in = (float(x) for x in page_size.lower().split("x"))
+    W, H = int(round(min(pw_in, ph_in) * dpi)), int(round(max(pw_in, ph_in) * dpi))
+    m = int(safe_in * dpi)
+    gutter = int(0.12 * dpi)
+
+    dark = theme != "light"
+    bg = DARK_BG if dark else PAPER
+    ink = DARK_INK if dark else INK
+    muted = DARK_MUTED if dark else SUBTLE
+    dim = DARK_DIM if dark else FAINT
+    rule = DARK_RULE if dark else (229, 231, 235)
+
+    # type in points, converted at 300 DPI; 6pt is the floor for legible tech text
+    pt = lambda p: int(p * dpi / 72)
+    f_title, f_sub = font(pt(16), True), font(pt(8))
+    f_rank, f_name, f_tech = font(pt(8), True), font(pt(7)), font(pt(6))
+    header = pt(16) + pt(8) + int(0.25 * dpi)
+    footer = pt(6) + int(0.2 * dpi)
+    cap_h = pt(8) + pt(6) + int(0.12 * dpi)
+
+    min_w = int(min_thumb_in * dpi)
+    cols = max(1, (W - 2 * m + gutter) // (min_w + gutter))
+    cell_w = (W - 2 * m - (cols - 1) * gutter) // cols
+    img_h = int(cell_w / 1.5)
+    cell_h = img_h + cap_h
+    rows = max(1, (H - 2 * m - header - footer + gutter) // (cell_h + gutter))
+    per = cols * rows
+
+    exif = {e.get("FileName"): e for e in read_exif(files)}
+    pages = [files[i:i + per] for i in range(0, len(files), per)]
+    tag = page_size.replace(".", "_")
+    written = []
+    for pi, page in enumerate(pages, 1):
+        sheet = Image.new("RGB", (W, H), bg)
+        d = ImageDraw.Draw(sheet)
+        d.text((m, m), title.upper(), font=f_title, fill=ink)
+        sy = m + pt(16) + int(0.06 * dpi)
+        if subtitle:
+            d.text((m, sy), subtitle, font=f_sub, fill=muted)
+        right = f"SHEET {pi:02d} / {len(pages):02d}"
+        d.text((W - m - d.textlength(right, font=f_sub), sy), right, font=f_sub, fill=muted)
+        ry = m + header - int(0.1 * dpi)
+        d.line([(m, ry), (W - m, ry)], fill=rule, width=3)
+
+        top = m + header + int(0.06 * dpi)
+        spec = []
+        for i, p in enumerate(page):
+            cx = m + (i % cols) * (cell_w + gutter)
+            cy = top + (i // cols) * (cell_h + gutter)
+            spec.append((p, cx, cy, (pi - 1) * per + i + 1))
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            imgs = list(pool.map(lambda s: _fit(s[0], cell_w, img_h, cover=True), spec))
+
+        for im, (p, cx, cy, rank) in zip(imgs, spec):
+            sheet.paste(im, (cx, cy))
+            name = os.path.basename(p)
+            e = exif.get(name, {})
+            ty = cy + img_h + int(0.05 * dpi)
+            off = 0
+            if show_rank:
+                rk = f"{rank:03d}"
+                d.text((cx, ty), rk, font=f_rank, fill=ACCENT)
+                off = d.textlength(rk + "  ", font=f_rank)
+            label = os.path.splitext(name)[0]
+            while label and d.textlength(label, font=f_name) > cell_w - off:
+                label = label[1:]
+            d.text((cx + off, ty + pt(1)), label, font=f_name, fill=ink)
+            tech = tech_line(e)
+            while tech and d.textlength(tech, font=f_tech) > cell_w:
+                tech = tech[:-1]
+            d.text((cx, ty + pt(9)), tech, font=f_tech, fill=muted)
+
+        fy = H - m - int(pt(6) * 1.3)  # leave room for descenders inside the safe zone
+        d.line([(m, fy - int(0.08 * dpi)), (W - m, fy - int(0.08 * dpi))], fill=rule, width=2)
+        lenses = sorted({str(exif.get(os.path.basename(p), {}).get("LensModel", "")) for p in page} - {"", "None"})
+        d.text((m, fy), "  /  ".join(lenses) or "-", font=f_tech, fill=dim)
+        tail = f"{len(files)} frames  ·  exif-photo-printer"
+        d.text((W - m - d.textlength(tail, font=f_tech), fy), tail, font=f_tech, fill=dim)
+
+        fn = os.path.join(out_dir, f"contact-{tag}-{pi:02d}.jpg")
+        sheet.save(fn, quality=95, subsampling=0, dpi=(dpi, dpi))
+        written.append(fn)
+
+    result = {"sheets": written, "pages": len(written), "dimensions": f"{W}x{H}",
+              "grid": f"{cols}x{rows}", "thumb_in": round(cell_w / dpi, 2)}
+    if make_pdf and written:
+        imgs = [Image.open(f).convert("RGB") for f in written]
+        pdf = os.path.join(out_dir, f"contact-{tag}.pdf")
+        imgs[0].save(pdf, save_all=True, append_images=imgs[1:], resolution=float(dpi))
         result["pdf"] = pdf
     return result
 
