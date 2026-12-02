@@ -1,7 +1,17 @@
 import { describe, it, expect } from 'vitest'
-import { useContactSheet } from '../useContactSheet'
+import { useContactSheet, calculatePaperGrid } from '../useContactSheet'
 
 const { calculateGrid, paginate, sheetCapacity, formatExif } = useContactSheet()
+
+describe('paper grid', () => {
+  it('derives cols/rows from min thumbnail width inside the safe area (matches ejprint.py)', () => {
+    const letter = calculatePaperGrid(2550, 3300, 0.5, 1.75)
+    expect([letter.cols, letter.rows, letter.cellW]).toEqual([4, 5, 535])
+    const big = calculatePaperGrid(3300, 4200, 0.5, 1.75)
+    expect([big.cols, big.rows, big.cellW]).toEqual([5, 7, 571])
+    expect(letter.cellW / 300).toBeGreaterThanOrEqual(1.75)
+  })
+})
 
 describe('grid selection', () => {
   it('keeps the original layouts', () => {
